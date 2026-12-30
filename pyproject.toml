@@ -20,7 +20,7 @@ build-backend = "setuptools.build_meta"
 py-modules = ["main", "openlibrary"]
 
 [dependency-groups]
-dev = ["ruff>=0.8.0"]
+dev = ["pyinstaller>=6.22,<7", "ruff>=0.8.0"]
 
 [tool.ruff]
 line-length = 88
