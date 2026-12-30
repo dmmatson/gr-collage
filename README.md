@@ -29,7 +29,7 @@ grcollage goodreads_library_export.csv -y 2025
 
 The script reads only books on the **Read** shelf and selects those whose **Date Read** (or **Date Added**) falls in the requested calendar year. Covers are looked up by ISBN first, then by Open Library search as a fallback.
 
-The default output is `collage.jpg`.
+The default output is `read-<year>.jpg` (for example, `read-2025.jpg`).
 
 You can customize the output with these optional parameters:
 
@@ -50,7 +50,7 @@ You can customize the output with these optional parameters:
   Prefer height over width in the rectangular layout algorithm. Useful for a wide image.
 
 -o OUTPUT, --output OUTPUT
-  Output image path. Default: collage.jpg
+  Output image path. Default: read-<year>.jpg
 
 --delay DELAY
   Minimum seconds between Open Library requests. Default: 1.0
@@ -67,7 +67,7 @@ You can customize the output with these optional parameters:
 
 # Notes
 
-- The script is deliberately gentle with Open Library: it waits between requests, honors `Retry-After`/429 responses, retries with backoff, and caches downloaded covers.
+- The script is deliberately gentle with [Open Library's free API](https://openlibrary.org/developers/api). If it seems slow when you read a lot of books, it's because we're trying not to overload them with requests for cover images.
 - The script might remove image(s) from the collage in order to make a rectangle.
 - Books without an identifiable cover are skipped. A summary line reports how many were missing.
 

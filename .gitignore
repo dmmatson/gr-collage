@@ -163,3 +163,5 @@ cython_debug/
 # images
 /image*.jpg
 /collage.jpg
+/read-*.jpg
+/goodreads_library_export.csv

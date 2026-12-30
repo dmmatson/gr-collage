@@ -2,26 +2,23 @@ from __future__ import annotations
 
 import argparse
 import csv
-import io
 import re
-import time
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
-from email.utils import parsedate_to_datetime
+from datetime import date, datetime
 from pathlib import Path
-from urllib.parse import urlencode
 
-import requests
-from olclient.openlibrary import OpenLibrary
 from PIL import Image, ImageOps
 
-USER_AGENT = "gr-collage/0.1.0 (+https://github.com/dmmatson/gr-collage)"
-COVERS_URL = "https://covers.openlibrary.org/b"
-DEFAULT_DELAY = 1.0
-DEFAULT_RETRIES = 3
-DEFAULT_TIMEOUT = 30.0
-DEFAULT_CACHE_DIR = Path(".cache/gr-collage")
+from openlibrary import (
+    DEFAULT_CACHE_DIR,
+    DEFAULT_DELAY,
+    DEFAULT_RETRIES,
+    DEFAULT_TIMEOUT,
+    OpenLibraryClient,
+)
+
 TILE_SIZE = (300, 450)
+MAX_IMAGE_PIXELS = 40_000_000
 
 
 @dataclass(frozen=True)
@@ -35,12 +32,6 @@ class Book:
 
     def date_for(self, date_field: str) -> date | None:
         return self.read_date if date_field == "date_read" else self.added_date
-
-
-@dataclass(frozen=True)
-class CoverResult:
-    image: bytes | None
-    source: str
 
 
 def parse_goodreads_date(value: str | None) -> date | None:
@@ -149,267 +140,28 @@ def choose_layout(
     return 0, 0, 0
 
 
-def create_collage(images: list[Image.Image], width: int, height: int) -> Image.Image:
-    tile_width, tile_height = TILE_SIZE
-    collage = Image.new(
-        "RGB", (width * tile_width, height * tile_height), color="white"
-    )
-    for index, image in enumerate(images):
-        column = index // height
-        row = index % height
-        tile = ImageOps.fit(
+def load_tile(path: Path) -> Image.Image:
+    with Image.open(path) as image:
+        if image.width * image.height > MAX_IMAGE_PIXELS:
+            raise ValueError("cover image is too large")
+        image.load()
+        return ImageOps.fit(
             image.convert("RGB"),
             TILE_SIZE,
             method=Image.Resampling.LANCZOS,
         )
+
+
+def create_collage(tiles: list[Image.Image], width: int, height: int) -> Image.Image:
+    tile_width, tile_height = TILE_SIZE
+    collage = Image.new(
+        "RGB", (width * tile_width, height * tile_height), color="white"
+    )
+    for index, tile in enumerate(tiles):
+        column = index // height
+        row = index % height
         collage.paste(tile, (column * tile_width, row * tile_height))
     return collage
-
-
-def parse_retry_after(value: str | None) -> float | None:
-    if not value:
-        return None
-    try:
-        return max(0.0, float(value))
-    except ValueError:
-        try:
-            retry_at = parsedate_to_datetime(value)
-        except (TypeError, ValueError):
-            return None
-        if retry_at.tzinfo is None:
-            retry_at = retry_at.replace(tzinfo=UTC)
-        return max(0.0, (retry_at - datetime.now(UTC)).total_seconds())
-
-
-def normalize_text(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", value.casefold()).strip()
-
-
-class PoliteSession(requests.Session):
-    """Throttle requests and wait out Open Library rate limits."""
-
-    def __init__(
-        self,
-        *,
-        delay: float,
-        retries: int,
-        timeout: float,
-    ) -> None:
-        super().__init__()
-        self.headers["User-Agent"] = USER_AGENT
-        self.delay = delay
-        self.retries = retries
-        self.timeout = timeout
-        self._last_request_at = 0.0
-
-    def _throttle(self) -> None:
-        if self.delay <= 0:
-            return
-        wait = self.delay - (time.monotonic() - self._last_request_at)
-        if wait > 0:
-            time.sleep(wait)
-
-    def request(self, method: str, url: str, **kwargs) -> requests.Response:
-        kwargs.setdefault("timeout", self.timeout)
-        response: requests.Response | None = None
-        for attempt in range(self.retries + 1):
-            self._throttle()
-            try:
-                response = super().request(method, url, **kwargs)
-            finally:
-                self._last_request_at = time.monotonic()
-
-            if response.status_code != 429 or attempt >= self.retries:
-                return response
-
-            wait = parse_retry_after(response.headers.get("Retry-After"))
-            if wait is None:
-                wait = max(self.delay, 1.0) * (2**attempt)
-            print(
-                f"Open Library rate limit (HTTP 429); retrying in {wait:.1f}s",
-                flush=True,
-            )
-            response.close()
-            time.sleep(wait)
-
-        assert response is not None
-        return response
-
-
-class OpenLibraryCovers:
-    """Fetch covers with the official client's session, caching locally."""
-
-    def __init__(
-        self,
-        *,
-        delay: float = DEFAULT_DELAY,
-        retries: int = DEFAULT_RETRIES,
-        timeout: float = DEFAULT_TIMEOUT,
-        cache_dir: Path = DEFAULT_CACHE_DIR,
-    ) -> None:
-        self.ol = OpenLibrary()
-        self.ol.session = PoliteSession(
-            delay=delay,
-            retries=retries,
-            timeout=timeout,
-        )
-        self.session = self.ol.session
-        self.retries = retries
-        self.cache_dir = cache_dir
-
-    def _cache_path(self, key: str) -> Path:
-        safe_key = re.sub(r"[^A-Za-z0-9._-]+", "_", key)
-        return self.cache_dir / f"{safe_key}.img"
-
-    def _download_cover(
-        self,
-        key: str,
-        url: str,
-        params: dict[str, str] | None = None,
-    ) -> bytes | None:
-        cache_path = self._cache_path(key)
-        if cache_path.is_file():
-            cached = cache_path.read_bytes()
-            if cached:
-                return cached
-
-        data: bytes | None = None
-        for attempt in range(self.retries + 1):
-            try:
-                response = self.session.get(url, params=params)
-            except requests.RequestException as exc:
-                if attempt >= self.retries:
-                    print(f"cover request failed: {exc}", flush=True)
-                    return None
-                wait = max(1.0, 2.0**attempt)
-                print(f"cover request failed; retrying in {wait:.1f}s", flush=True)
-                time.sleep(wait)
-                continue
-
-            if response.status_code == 200:
-                content_type = response.headers.get("Content-Type", "").split(";")[0]
-                if content_type.startswith("image/") and response.content:
-                    data = response.content
-                break
-
-            if response.status_code == 404:
-                break
-
-            if attempt >= self.retries:
-                print(
-                    f"cover request failed with HTTP {response.status_code}",
-                    flush=True,
-                )
-                return None
-            wait = parse_retry_after(response.headers.get("Retry-After"))
-            if wait is None:
-                wait = max(1.0, 2.0**attempt)
-            print(
-                f"cover request failed with HTTP {response.status_code}; "
-                f"retrying in {wait:.1f}s",
-                flush=True,
-            )
-            time.sleep(wait)
-
-        if not data:
-            return None
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_path.write_bytes(data)
-        return data
-
-    def cover_by_isbn(self, isbn: str) -> bytes | None:
-        return self._download_cover(
-            f"isbn-{isbn}",
-            f"{COVERS_URL}/isbn/{isbn}-L.jpg",
-            params={"default": "false"},
-        )
-
-    def cover_by_id(self, cover_id: str) -> bytes | None:
-        return self._download_cover(
-            f"cover-{cover_id}",
-            f"{COVERS_URL}/id/{cover_id}-L.jpg",
-            params={"default": "false"},
-        )
-
-    def cover_by_olid(self, olid: str) -> bytes | None:
-        return self._download_cover(
-            f"olid-{olid}",
-            f"{COVERS_URL}/olid/{olid}-L.jpg",
-            params={"default": "false"},
-        )
-
-    def search(self, title: str, author: str) -> list[dict]:
-        escaped_title = title.replace("\\", "\\\\").replace('"', '\\"')
-        params = {
-            "q": f'title:"{escaped_title}"',
-            "limit": "5",
-            "fields": "key,title,author_name,cover_i,cover_edition_key",
-        }
-        if author:
-            params["author"] = author
-
-        try:
-            response = self.ol.get_ol_response(f"/search.json?{urlencode(params)}")
-        except requests.RequestException as exc:
-            print(f"search failed: {exc}", flush=True)
-            return []
-        if response is None:
-            return []
-        try:
-            docs = response.json().get("docs", [])
-        except ValueError:
-            return []
-        if not isinstance(docs, list):
-            return []
-
-        title_norm = normalize_text(title)
-        author_norm = normalize_text(author)
-
-        def score(doc: dict) -> tuple[int, int]:
-            doc_title = normalize_text(str(doc.get("title", "")))
-            if doc_title == title_norm:
-                title_rank = 0
-            elif title_norm and (title_norm in doc_title or doc_title in title_norm):
-                title_rank = 1
-            else:
-                title_rank = 2
-            author_names = [
-                normalize_text(str(name)) for name in doc.get("author_name", [])
-            ]
-            if not author_norm or any(
-                author_norm == name or author_norm in name or name in author_norm
-                for name in author_names
-            ):
-                author_rank = 0
-            else:
-                author_rank = 1
-            return title_rank, author_rank
-
-        docs.sort(key=score)
-        return [
-            doc for doc in docs if doc.get("cover_i") or doc.get("cover_edition_key")
-        ]
-
-    def fetch_cover(self, book: Book) -> CoverResult:
-        isbn = book.isbn13 or book.isbn10
-        if isbn:
-            data = self.cover_by_isbn(isbn)
-            if data:
-                return CoverResult(data, f"ISBN {isbn}")
-
-        for doc in self.search(book.title, book.author):
-            cover_id = doc.get("cover_i")
-            if cover_id:
-                data = self.cover_by_id(str(cover_id))
-                if data:
-                    return CoverResult(data, f"cover ID {cover_id}")
-            edition_key = doc.get("cover_edition_key")
-            if edition_key:
-                data = self.cover_by_olid(str(edition_key))
-                if data:
-                    return CoverResult(data, f"edition {edition_key}")
-
-        return CoverResult(None, "no cover found")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -468,8 +220,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "-o",
         "--output",
         type=Path,
-        default=Path("collage.jpg"),
-        help="Output image path (default: collage.jpg)",
+        default=None,
+        help="Output image path (default: read-<year>.jpg)",
     )
     parser.add_argument(
         "--cache-dir",
@@ -502,6 +254,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=f"HTTP timeout in seconds (default: {DEFAULT_TIMEOUT})",
     )
     args = parser.parse_args(argv)
+    if args.output is None:
+        args.output = Path(f"read-{args.year}.jpg")
     if args.min_width < 1 or args.min_height < 1:
         parser.error("--min-width and --min-height must be positive")
     if args.delay < 0:
@@ -526,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Nothing to collage.")
         return 1
 
-    client = OpenLibraryCovers(
+    client = OpenLibraryClient(
         delay=args.delay,
         retries=args.retries,
         timeout=args.timeout,
@@ -540,19 +294,23 @@ def main(argv: list[str] | None = None) -> int:
             end="",
             flush=True,
         )
-        result = client.fetch_cover(book)
-        if result.image is None:
+        result = client.fetch_cover(
+            title=book.title,
+            author=book.author,
+            isbn13=book.isbn13,
+            isbn10=book.isbn10,
+        )
+        if result.path is None:
             print("skipped (no cover found)")
             missing += 1
             continue
         try:
-            image = Image.open(io.BytesIO(result.image))
-            image.load()
+            tile = load_tile(result.path)
         except (OSError, ValueError, Image.DecompressionBombError) as exc:
             print(f"skipped (invalid image: {exc})")
             missing += 1
             continue
-        images.append(image.convert("RGB"))
+        images.append(tile)
         print(f"ok ({result.source})")
 
     if not images:
