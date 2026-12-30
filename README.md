@@ -4,7 +4,7 @@ Given a Goodreads library export CSV, this tool downloads book covers from the O
 
 # How do I use it?
 
-No Python installation is required: download a pre-built executable for your operating system from the [latest release](https://github.com/dmmatson/gr-collage/releases/latest).
+No Python installation is required: download a pre-built archive for your operating system from the [latest release](https://github.com/dmmatson/gr-collage/releases/latest) and extract it.
 
 1. Export your Goodreads library as a CSV:
    - In Goodreads, open **My Books**.
