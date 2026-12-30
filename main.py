@@ -23,6 +23,7 @@ MAX_IMAGE_PIXELS = 40_000_000
 
 @dataclass(frozen=True)
 class Book:
+    book_id: str
     title: str
     author: str
     isbn13: str | None
@@ -60,6 +61,7 @@ def load_read_books(csv_path: Path) -> list[Book]:
     with csv_path.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
         required = {
+            "Book Id",
             "Title",
             "Author",
             "ISBN",
@@ -81,6 +83,7 @@ def load_read_books(csv_path: Path) -> list[Book]:
                 continue
             books.append(
                 Book(
+                    book_id=row["Book Id"].strip(),
                     title=title,
                     author=row["Author"].strip(),
                     isbn13=clean_isbn(row["ISBN13"]),
@@ -294,7 +297,8 @@ def main(argv: list[str] | None = None) -> int:
             end="",
             flush=True,
         )
-        result = client.fetch_cover(
+        result = client.get_cover(
+            book_id=book.book_id,
             title=book.title,
             author=book.author,
             isbn13=book.isbn13,

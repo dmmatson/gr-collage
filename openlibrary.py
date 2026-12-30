@@ -26,7 +26,6 @@ DEFAULT_MAX_COVER_BYTES = 5 * 1024 * 1024
 # without downloading or caching large covers we would only shrink.
 COVER_SIZE = "M"
 CHUNK_SIZE = 64 * 1024
-MAX_JSON_BYTES = 2 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -206,24 +205,28 @@ class OpenLibraryClient:
                 if tmp_path is not None:
                     tmp_path.unlink(missing_ok=True)
 
-    def cover_by_isbn(self, isbn: str) -> Path | None:
-        return self._download_cover(
-            f"isbn-{isbn}-{COVER_SIZE}",
-            f"{COVERS_URL}/isbn/{isbn}-{COVER_SIZE}.jpg",
-            params={"default": "false"},
-        )
+    def download_cover(
+        self,
+        cache_key: str,
+        *,
+        isbn: str | None = None,
+        cover_id: str | None = None,
+        olid: str | None = None,
+    ) -> Path | None:
+        provided = [value for value in (isbn, cover_id, olid) if value]
+        if len(provided) != 1:
+            raise ValueError("provide exactly one of isbn, cover_id, or olid")
 
-    def cover_by_id(self, cover_id: str) -> Path | None:
-        return self._download_cover(
-            f"cover-{cover_id}-{COVER_SIZE}",
-            f"{COVERS_URL}/id/{cover_id}-{COVER_SIZE}.jpg",
-            params={"default": "false"},
-        )
+        if isbn:
+            kind, value = "isbn", isbn
+        elif cover_id:
+            kind, value = "id", cover_id
+        else:
+            kind, value = "olid", olid
 
-    def cover_by_olid(self, olid: str) -> Path | None:
         return self._download_cover(
-            f"olid-{olid}-{COVER_SIZE}",
-            f"{COVERS_URL}/olid/{olid}-{COVER_SIZE}.jpg",
+            cache_key,
+            f"{COVERS_URL}/{kind}/{value}-{COVER_SIZE}.jpg",
             params={"default": "false"},
         )
 
@@ -231,7 +234,7 @@ class OpenLibraryClient:
         escaped_title = title.replace("\\", "\\\\").replace('"', '\\"')
         params = {
             "q": f'title:"{escaped_title}"',
-            "limit": "5",
+            "limit": "3",
             "fields": "key,title,author_name,cover_i,cover_edition_key",
         }
         if author:
@@ -243,18 +246,10 @@ class OpenLibraryClient:
 
         with response:
             try:
-                data = response.read(MAX_JSON_BYTES + 1)
-            except (OSError, http.client.HTTPException) as exc:
+                payload = json.load(response)
+            except (OSError, http.client.HTTPException, ValueError) as exc:
                 print(f"search failed: {exc}", flush=True)
                 return []
-        if len(data) > MAX_JSON_BYTES:
-            print("search response too large; skipping", flush=True)
-            return []
-
-        try:
-            payload = json.loads(data)
-        except ValueError:
-            return []
         docs = payload.get("docs", [])
         if not isinstance(docs, list):
             return []
@@ -287,29 +282,35 @@ class OpenLibraryClient:
             doc for doc in docs if doc.get("cover_i") or doc.get("cover_edition_key")
         ]
 
-    def fetch_cover(
+    def get_cover(
         self,
         *,
+        book_id: str,
         title: str,
         author: str,
         isbn13: str | None = None,
         isbn10: str | None = None,
     ) -> CoverResult:
+        cache_key = f"book-{book_id}"
+        cached = self._cached_path(cache_key)
+        if cached is not None:
+            return CoverResult(cached, "cache")
+
         isbn = isbn13 or isbn10
         if isbn:
-            path = self.cover_by_isbn(isbn)
+            path = self.download_cover(cache_key, isbn=isbn)
             if path is not None:
                 return CoverResult(path, f"ISBN {isbn}")
 
         for doc in self.search(title, author):
             cover_id = doc.get("cover_i")
             if cover_id:
-                path = self.cover_by_id(str(cover_id))
+                path = self.download_cover(cache_key, cover_id=str(cover_id))
                 if path is not None:
                     return CoverResult(path, f"cover ID {cover_id}")
             edition_key = doc.get("cover_edition_key")
             if edition_key:
-                path = self.cover_by_olid(str(edition_key))
+                path = self.download_cover(cache_key, olid=str(edition_key))
                 if path is not None:
                     return CoverResult(path, f"edition {edition_key}")
 
