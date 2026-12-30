@@ -1,6 +1,6 @@
 [project]
 name = "gr-collage"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Create an annual collage of book covers from a Goodreads export using the Open Library API."
 readme = "README.md"
 license = "MIT"
@@ -13,14 +13,17 @@ dependencies = [
 grcollage = "main:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=80", "setuptools-scm[simple]>=9.2"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 py-modules = ["main", "openlibrary"]
 
+[tool.setuptools_scm]
+tag = { prefix = "v" }
+
 [dependency-groups]
-dev = ["ruff>=0.8.0"]
+dev = ["pyinstaller>=6.22,<7", "ruff>=0.8.0"]
 
 [tool.ruff]
 line-length = 88

@@ -1,0 +1,102 @@
+name: Build executables
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            label: Linux x86_64
+            artifact: grcollage-linux-x86_64
+          - os: macos-15-intel
+            label: macOS x86_64
+            artifact: grcollage-macos-x86_64
+          - os: macos-15
+            label: macOS arm64
+            artifact: grcollage-macos-arm64
+          - os: windows-latest
+            label: Windows x86_64
+            artifact: grcollage-windows-x86_64
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install . --group dev
+
+      - name: Build executable
+        run: pyinstaller --noconfirm --clean --onefile --name grcollage main.py
+
+      - name: Smoke test executable
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            exe="dist/grcollage.exe"
+          else
+            exe="dist/grcollage"
+          fi
+          "$exe" --help | tee help.txt
+          grep -q "usage: grcollage" help.txt
+
+      - name: Package artifact
+        shell: bash
+        run: |
+          mkdir -p artifact package
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp dist/grcollage.exe package/
+          else
+            cp dist/grcollage package/
+          fi
+          cp README.md package/
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            tar -czf "artifact/${{ matrix.artifact }}.tar.gz" -C package grcollage README.md
+          elif [ "${{ runner.os }}" = "Windows" ]; then
+            (cd package && python -m zipfile -c "../artifact/${{ matrix.artifact }}.zip" grcollage.exe README.md)
+          else
+            (cd package && zip -q "../artifact/${{ matrix.artifact }}.zip" grcollage README.md)
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: artifact/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release create "$RELEASE_TAG" release/grcollage-* --verify-tag --generate-notes

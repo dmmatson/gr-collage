@@ -1,33 +1,23 @@
 # What is this?
 
-Given a Goodreads library export CSV, this script will download the book covers from the Open Library API and create an annual collage of the books you read.
-
-This was created out of personal desire to print and frame posters representing a year in reading. See [Examples](#examples) below.
+Given a Goodreads library export CSV, this tool downloads book covers from the Open Library API and creates an annual collage of the books you read. This was created out of personal desire to print and frame posters representing a year in reading. See [Examples](#examples) below.
 
 # How do I use it?
 
-### Requirements
+No Python installation is required: download a pre-built archive for your operating system from the [latest release](https://github.com/dmmatson/gr-collage/releases/latest) and extract it.
 
-- Python 3.12+
-
-### Steps
-
-Export your Goodreads library as a CSV:
-
-1. In Goodreads, open **My Books**.
-2. Under **Import and export**, click **Export library**.
-3. Save the downloaded file as `goodreads_library_export.csv` in this directory (or pass another path to the script).
-
-Install the project into a virtual environment and run the `grcollage` command (the examples below use `pip`; you can use your preferred PEP-compliant tool instead):
+1. Export your Goodreads library as a CSV:
+   - In Goodreads, open **My Books**.
+   - Under **Import and export**, click **Export library**.
+2. Run the downloaded executable from a terminal, passing the CSV path and the year you want. For example:
 
 ```bash
-python -m venv .venv
-. .venv/bin/activate
-python -m pip install .
-grcollage goodreads_library_export.csv -y 2025
+./grcollage goodreads_library_export.csv -y 2025
 ```
 
-The script reads only books on the **Read** shelf and selects those whose **Date Read** (or **Date Added**) falls in the requested calendar year. Covers are looked up by ISBN first, then by Open Library search as a fallback.
+On Windows, use `grcollage.exe` instead. On macOS, you may need to right-click the executable and choose **Open** the first time.
+
+The tool reads only books on the **Read** shelf and selects those whose **Date Read** (or **Date Added**) falls in the requested calendar year.
 
 The default output is `read-<year>.jpg` (for example, `read-2025.jpg`).
 
@@ -67,19 +57,34 @@ You can customize the output with these optional parameters:
 
 # Notes
 
-- The script is deliberately gentle with [Open Library's free API](https://openlibrary.org/developers/api). If it seems slow when you read a lot of books, it's because we're trying not to overload them with requests for cover images.
+- The tool is deliberately gentle with [Open Library's free API](https://openlibrary.org/developers/api). If it seems slow when you read a lot of books, it's because we're trying not to overload them with requests for cover images.
 - The script might remove image(s) from the collage in order to make a rectangle.
 - Books without an identifiable cover are skipped. A summary line reports how many were missing.
+
+# Development
+
+Developers can run the tool from source with Python 3.12+ (the released executables are built with Python 3.14):
+
+```bash
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+grcollage goodreads_library_export.csv -y 2025
+```
+
+`pip` is just an example; any PEP-compliant tool (such as `uv`, `pdm`, or `poetry`) can install `pyproject.toml`.
+
+Standalone executables for Linux, macOS, and Windows are built by GitHub Actions; see [.github/workflows/build-executables.yml](.github/workflows/build-executables.yml).
 
 # Examples
 
 ### Raw Output
 
-![images/collage](https://github.com/dmmatson/gr-collage/blob/main/images/collage.jpg)
+![images/collage](images/collage.jpg)
 
 ### Inspiration (with additional manual editing)
 
-![frame](https://github.com/dmmatson/gr-collage/blob/main/frame.png?raw=true)
+![frame](images/frame.png)
 
 # Based On
 
