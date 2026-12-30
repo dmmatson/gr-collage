@@ -63,7 +63,7 @@ You can customize the output with these optional parameters:
 
 # Development
 
-Developers can run the tool from source with Python 3.12+:
+Developers can run the tool from source with Python 3.12+ (the released executables are built with Python 3.14):
 
 ```bash
 python -m venv .venv
